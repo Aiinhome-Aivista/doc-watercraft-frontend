@@ -136,7 +136,8 @@ export const generateInvoicePdf = async (bill: any) => {
   // Itemized Table
   autoTable(doc, {
     startY: metaY + 29,
-    margin: { left: 15, right: 15 },
+    margin: { top: 15, left: 15, right: 15, bottom: 20 },
+    rowPageBreak: 'avoid',
     theme: 'striped',
     head: [[
       'Vessel Name',
@@ -189,12 +190,15 @@ export const generateInvoicePdf = async (bill: any) => {
   });
 
   const tableEndY = (doc as any).lastAutoTable.finalY + 8;
+  doc.setDrawColor(200, 149, 42);
+  doc.setLineWidth(0.5);
+  doc.line(15, tableEndY - 4, 195, tableEndY - 4);
   let finalY = tableEndY;
 
   // If summary + signature won't fit on the current page, move to a new page
   if (finalY + 60 > 280) {
     doc.addPage();
-    finalY = 20;
+    finalY = 58;
   }
 
   // Draw Narration on the Left
@@ -258,17 +262,56 @@ export const generateInvoicePdf = async (bill: any) => {
   doc.setTextColor(61, 79, 99);
   doc.text('Irc Multimodal Haldia Private Limited', 195, sigY + 11, { align: 'right' });
 
-  // Footer
-  const footerY = 282;
-  doc.setDrawColor(232, 236, 240);
-  doc.setLineWidth(0.5);
-  doc.line(15, footerY - 5, 195, footerY - 5);
+  // Add header on pages 2+ and footer on ALL pages
+  const totalPages = doc.getNumberOfPages();
+  for (let i = 1; i <= totalPages; i++) {
+    doc.setPage(i);
 
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.5);
-  doc.setTextColor(138, 155, 176);
-  doc.text('IRC GROUP  |  Maritime Services & Logistics', 15, footerY);
-  doc.text('This is a computer-generated invoice.', 195, footerY, { align: 'right' });
+    // Full banner header on page 2+ (page 1 already has it)
+    if (i > 1) {
+      doc.setFillColor(13, 33, 55);
+      doc.rect(0, 0, 210, 48, 'F');
+      doc.setFillColor(10, 27, 46);
+      doc.triangle(120, 0, 160, 0, 120, 48, 'F');
+      if (logoImg) {
+        doc.addImage(logoImg, 'JPEG', 15, 12, 22, 22);
+      }
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(12.5);
+      doc.setTextColor(255, 255, 255);
+      doc.text('Irc Multimodal Haldia Private Limited', 42, 14);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.5);
+      doc.setTextColor(175, 195, 220);
+      doc.text('IRC House, 1 St, 1 Sunyat Sen Street', 42, 19);
+      doc.text('Kolkata, Poddar Court', 42, 23);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.5);
+      doc.setTextColor(200, 149, 42);
+      doc.text('GSTIN/UIN: 19AAGCI5670M1ZY', 42, 28);
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(175, 195, 220);
+      doc.text('PAN/IT No: AAGC15670M  |  State: West Bengal (Code: 19)', 42, 33);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(22);
+      doc.setTextColor(139, 174, 212);
+      doc.text('TAX INVOICE', 195, 20, { align: 'right' });
+      doc.setFillColor(200, 149, 42);
+      doc.rect(0, 48, 210, 1.5, 'F');
+    }
+
+    // Footer on every page
+    const footerY = 287;
+    doc.setDrawColor(232, 236, 240);
+    doc.setLineWidth(0.5);
+    doc.line(15, footerY - 5, 195, footerY - 5);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(138, 155, 176);
+    doc.text('IRC GROUP  |  Maritime Services & Logistics', 15, footerY);
+    doc.text(`Page ${i} of ${totalPages}  |  This is a computer-generated invoice.`, 195, footerY, { align: 'right' });
+  }
 
   doc.save(`${bill.voucher_number || 'bill'}.pdf`);
 };
