@@ -136,7 +136,8 @@ export const generateInvoicePdf = async (bill: any) => {
   // Itemized Table
   autoTable(doc, {
     startY: metaY + 29,
-    margin: { top: 15, left: 15, right: 15, bottom: 20 },
+    margin: { top: 87, left: 15, right: 15, bottom: 20 },
+    showHead: 'everyPage',
     rowPageBreak: 'avoid',
     theme: 'striped',
     head: [[
@@ -178,8 +179,8 @@ export const generateInvoicePdf = async (bill: any) => {
       7: { halign: 'right', cellWidth: 24 },
     },
     styles: {
-      fontSize: 7.5,
-      cellPadding: { top: 3.5, bottom: 3.5, left: 2, right: 2 },
+      fontSize: 8.5,
+      cellPadding: { top: 2.8, bottom: 2.8, left: 2, right: 2 },
       font: 'helvetica',
     },
     didParseCell: (data) => {
@@ -198,7 +199,7 @@ export const generateInvoicePdf = async (bill: any) => {
   // If summary + signature won't fit on the current page, move to a new page
   if (finalY + 60 > 280) {
     doc.addPage();
-    finalY = 58;
+    finalY = 92;
   }
 
   // Draw Narration on the Left
@@ -298,6 +299,39 @@ export const generateInvoicePdf = async (bill: any) => {
       doc.text('TAX INVOICE', 195, 20, { align: 'right' });
       doc.setFillColor(200, 149, 42);
       doc.rect(0, 48, 210, 1.5, 'F');
+
+      // Repeat BILL TO & INVOICE metadata on page 2+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.5);
+      doc.setTextColor(138, 155, 176);
+      doc.text('BILL TO:', 15, metaY);
+      doc.text('INVOICE DATE:', 120, metaY);
+      doc.text('INVOICE NO:', 120, metaY + 6);
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(10);
+      doc.setTextColor(28, 43, 58);
+      doc.text(bill.party_name || '', 15, metaY + 6);
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9.5);
+      doc.setTextColor(28, 43, 58);
+      doc.text(formatToDDMMYYYY(bill.bill_date), 195, metaY, { align: 'right' });
+      doc.text(bill.voucher_number || '', 195, metaY + 6, { align: 'right' });
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.5);
+      doc.setTextColor(61, 79, 99);
+      doc.text(bill.address || '', 15, metaY + 11);
+      if (bill.gst_number) {
+        doc.text(`GSTIN/UIN: ${bill.gst_number}`, 15, metaY + 16);
+      }
+      if (panStateText) {
+        doc.text(panStateText, 15, metaY + 21);
+      }
+      doc.setDrawColor(232, 236, 240);
+      doc.setLineWidth(0.5);
+      doc.line(15, metaY + 25, 195, metaY + 25);
     }
 
     // Footer on every page
