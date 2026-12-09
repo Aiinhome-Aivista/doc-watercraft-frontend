@@ -10,5 +10,5 @@ export const ENV = {
   API_VERSION: import.meta.env.VITE_API_VERSION || 'v1',
   IS_PROD: import.meta.env.MODE === 'production',
   IS_DEV: import.meta.env.MODE === 'development',
-  TIMEOUT: Number(import.meta.env.VITE_API_TIMEOUT) || 30000,
+  TIMEOUT: Number(import.meta.env.VITE_API_TIMEOUT) || 120000,
 } as const;
