@@ -8,6 +8,7 @@ import { getCurrentISTDateValue } from '@/utils/dateTime';
 import toast from 'react-hot-toast';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { generateInvoicePdf } from './utils/invoicePdf';
 import logo from '@/assets/logo.jpeg';
 
 const generateVchNo = () => {
@@ -836,6 +837,60 @@ const GenerateBillPage: React.FC = () => {
     }
   };
 
+  const handleDownloadCombinedPdf = async () => {
+    if (billingLines.length === 0) {
+      toast.error('Add at least one billing line before downloading PDF');
+      return;
+    }
+
+    try {
+      const party = parties.find((p) => p.party_name === partyName) as any;
+      let totalBase = 0;
+      let totalGst = 0;
+      const details: any[] = [];
+
+      billingLines.forEach((line) => {
+        line.activities.forEach((act: any) => {
+          const amt = Number(act.amount || 0);
+          const gst = Number(act.gstAmount || 0);
+          totalBase += amt;
+          totalGst += gst;
+          details.push({
+            vessel_id: line.vessel_id,
+            vessel_name: line.vessel_name,
+            activity: act.activity,
+            qty: act.qty,
+            rate: act.rate,
+            amount: amt,
+            gst_rate: act.gstRate || 0,
+            gst_amount: gst,
+          });
+        });
+      });
+
+      await generateInvoicePdf({
+        voucher_number: vchNo || 'Combined_Bill',
+        bill_date: new Date().toISOString().split('T')[0],
+        party_name: partyName,
+        address: party?.address || '',
+        gst_number: party?.gst_number || '',
+        pan_number: party?.pan_number || '',
+        state: party?.state || '',
+        bill_base_value: totalBase,
+        cgst: totalGst / 2,
+        sgst: totalGst / 2,
+        round_off: 0,
+        total_bill_value: totalBase + totalGst,
+        details,
+      });
+
+      toast.success('PDF generated and downloaded successfully');
+    } catch (pdfErr) {
+      console.error('Failed to generate combined PDF:', pdfErr);
+      toast.error('Failed to generate PDF');
+    }
+  };
+
   const removeLine = (id: number) => {
     setBillingLines((prev) => prev.filter((l) => l.vessel_id !== id));
   };
@@ -1165,6 +1220,12 @@ const GenerateBillPage: React.FC = () => {
               >
                 <Button variant="ghost" onClick={() => setBillingLines([])}>
                   CLEAR ALL
+                </Button>
+                <Button variant="light" onClick={handleDownloadCombinedPdf} disabled={loadingGenerate || loadingPdf}>
+                  <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>
+                    download
+                  </span>
+                  DOWNLOAD PDF
                 </Button>
                 <Button variant="light" onClick={handleGenerateInvoice} disabled={loadingGenerate || loadingPdf}>
                   <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>
