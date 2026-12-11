@@ -13,6 +13,9 @@ interface SearchableSelectProps {
   options: Option[];
   error?: string;
   disabled?: boolean;
+  multiple?: boolean;
+  selectedValues?: string[];
+  onMultiChange?: (values: string[]) => void;
 }
 
 const SearchableSelect: React.FC<SearchableSelectProps> = ({
@@ -22,7 +25,10 @@ const SearchableSelect: React.FC<SearchableSelectProps> = ({
   onChange,
   options,
   error,
-  disabled
+  disabled,
+  multiple = false,
+  selectedValues = [],
+  onMultiChange
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -182,12 +188,30 @@ const SearchableSelect: React.FC<SearchableSelectProps> = ({
                 }}
                 onMouseEnter={() => setFocusedIndex(idx)}
                 onClick={() => {
-                  setSearch(opt.label);
-                  onChange(opt.value);
-                  setIsOpen(false);
+                  if (multiple && onMultiChange) {
+                    const exists = selectedValues.includes(opt.value);
+                    const next = exists
+                      ? selectedValues.filter((v) => v !== opt.value)
+                      : [...selectedValues, opt.value];
+                    onMultiChange(next);
+                  } else {
+                    setSearch(opt.label);
+                    onChange(opt.value);
+                    setIsOpen(false);
+                  }
                 }}
               >
-                <div style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)' }}>{opt.label}</div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  {multiple && (
+                    <input
+                      type="checkbox"
+                      checked={selectedValues.includes(opt.value)}
+                      readOnly
+                      style={{ cursor: 'pointer', width: '15px', height: '15px' }}
+                    />
+                  )}
+                  <div style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)' }}>{opt.label}</div>
+                </div>
                 {opt.value && opt.value !== opt.label && (
                    <div style={{ fontSize: '11px', color: 'var(--text-secondary)', fontFamily: 'monospace' }}>{opt.value}</div>
                 )}

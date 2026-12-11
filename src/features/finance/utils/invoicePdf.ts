@@ -133,7 +133,49 @@ export const generateInvoicePdf = async (bill: any) => {
   doc.setLineWidth(0.5);
   doc.line(15, metaY + 25, 195, metaY + 25);
 
-  // Itemized Table
+  // Group details collectively by Activity / Particulars (ledger head wise)
+  const groupedMap = new Map<string, {
+    activity: string;
+    qty: number;
+    rate: number;
+    amount: number;
+    gst_rate: number;
+    gst_amount: number;
+  }>();
+
+  (bill.details || []).forEach((det: any) => {
+    const actName = det.activity || det.activity_name || 'Other';
+    const qty = Number(det.qty || 0);
+    const rate = Number(det.rate || 0);
+    const amt = Number(det.amount || 0);
+    const gstRate = Number(det.gst_rate || 0);
+    const gstAmt = Number(det.gst_amount || 0);
+
+    const existing = groupedMap.get(actName);
+    if (existing) {
+      existing.qty += qty;
+      existing.amount += amt;
+      existing.gst_amount += gstAmt;
+      if (existing.rate !== rate && existing.qty > 0) {
+        existing.rate = existing.amount / existing.qty;
+      }
+    } else {
+      groupedMap.set(actName, {
+        activity: actName,
+        qty,
+        rate,
+        amount: amt,
+        gst_rate: gstRate,
+        gst_amount: gstAmt,
+      });
+    }
+  });
+
+  const groupedRows = Array.from(groupedMap.values());
+  const sumBase = groupedRows.reduce((s, r) => s + r.amount, 0);
+  const sumGst = groupedRows.reduce((s, r) => s + r.gst_amount, 0);
+
+  // Itemized Table (Ledger Head Wise)
   autoTable(doc, {
     startY: metaY + 29,
     margin: { top: 87, left: 15, right: 15, bottom: 20 },
@@ -141,25 +183,34 @@ export const generateInvoicePdf = async (bill: any) => {
     rowPageBreak: 'avoid',
     theme: 'striped',
     head: [[
-      'Vessel Name',
-      'Activity',
-      'Qty',
+      'Particulars',
+      'Quantity',
       'Rate',
       'Base Amount',
       'GST Rate (%)',
       'GST Amount',
       'Total',
     ]],
-    body: (bill.details || []).map((det: any) => [
-      det.vessel_name || `Vessel ID: ${det.vessel_id}`,
-      det.activity || '',
-      fmtQtyRate(det.qty),
-      fmtAmt(det.rate),
-      fmtAmt(det.amount),
-      `${det.gst_rate}%`,
-      fmtAmt(det.gst_amount),
-      fmtAmt((det.amount || 0) + (det.gst_amount || 0)),
-    ]),
+    body: [
+      ...groupedRows.map((row) => [
+        row.activity,
+        fmtQtyRate(row.qty),
+        fmtAmt(row.rate),
+        fmtAmt(row.amount),
+        `${row.gst_rate}%`,
+        fmtAmt(row.gst_amount),
+        fmtAmt(row.amount + row.gst_amount),
+      ]),
+      [
+        { content: 'Total', styles: { fontStyle: 'bold', fillColor: [240, 244, 248] } },
+        { content: '', styles: { fillColor: [240, 244, 248] } },
+        { content: '', styles: { fillColor: [240, 244, 248] } },
+        { content: fmtAmt(sumBase), styles: { fontStyle: 'bold', fillColor: [240, 244, 248] } },
+        { content: '', styles: { fillColor: [240, 244, 248] } },
+        { content: fmtAmt(sumGst), styles: { fontStyle: 'bold', fillColor: [240, 244, 248] } },
+        { content: fmtAmt(sumBase + sumGst), styles: { fontStyle: 'bold', fillColor: [240, 244, 248] } },
+      ],
+    ],
     headStyles: {
       fillColor: [13, 33, 55],
       textColor: [255, 255, 255],
@@ -169,14 +220,13 @@ export const generateInvoicePdf = async (bill: any) => {
       valign: 'middle',
     },
     columnStyles: {
-      0: { halign: 'left', cellWidth: 32 },
-      1: { halign: 'left', cellWidth: 32 },
-      2: { halign: 'right', cellWidth: 12 },
-      3: { halign: 'right', cellWidth: 18 },
-      4: { halign: 'right', cellWidth: 24 },
-      5: { halign: 'right', cellWidth: 16 },
-      6: { halign: 'right', cellWidth: 22 },
-      7: { halign: 'right', cellWidth: 24 },
+      0: { halign: 'left', cellWidth: 46 },
+      1: { halign: 'right', cellWidth: 18 },
+      2: { halign: 'right', cellWidth: 20 },
+      3: { halign: 'right', cellWidth: 26 },
+      4: { halign: 'right', cellWidth: 22 },
+      5: { halign: 'right', cellWidth: 22 },
+      6: { halign: 'right', cellWidth: 26 },
     },
     styles: {
       fontSize: 8.5,
@@ -184,7 +234,7 @@ export const generateInvoicePdf = async (bill: any) => {
       font: 'helvetica',
     },
     didParseCell: (data) => {
-      if (data.section === 'head' && data.column.index >= 2) {
+      if (data.section === 'head' && data.column.index >= 1) {
         data.cell.styles.halign = 'right';
       }
     },

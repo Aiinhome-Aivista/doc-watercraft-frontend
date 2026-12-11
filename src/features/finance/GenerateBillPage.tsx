@@ -46,12 +46,16 @@ const GenerateBillPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'generate' | 'all' | 'vessel'>('generate');
 
   // Tab 1: Header form state
-  const [vchNo]            = useState(() => generateVchNo());
+  // const [vchNo]            = useState(() => generateVchNo());
+  const [vchNo, setVchNo] = useState('');
+  const [vchError, setVchError] = useState('');
+  const [isInvoiceGenerated, setIsInvoiceGenerated] = useState(false);
   const [date, setDate]    = useState(() => getCurrentISTDateValue());
   const [partyName, setPartyName] = useState('');
   const [periodFrom, setPeriodFrom] = useState('');
   const [periodTo,   setPeriodTo]   = useState('');
   const [vesselName, setVesselName] = useState('');
+  const [selectedVessels, setSelectedVessels] = useState<string[]>([]);
 
   // Billing lines added
   const [billingLines, setBillingLines] = useState<BillingLine[]>([]);
@@ -696,21 +700,60 @@ const GenerateBillPage: React.FC = () => {
   // Reset selected vessel when party or period changes
   useEffect(() => {
     setVesselName('');
+    setSelectedVessels([]);
   }, [partyName, periodFrom, periodTo]);
 
+  const currentYy = String(new Date().getFullYear() % 100).padStart(2, '0');
+  const nextYy = String((new Date().getFullYear() + 1) % 100).padStart(2, '0');
+  const expectedFy = `${currentYy}-${nextYy}`;
+
+  useEffect(() => {
+    const trimmed = vchNo.trim();
+    if (!trimmed) {
+      setVchError('');
+      return;
+    }
+    const fyRegex = new RegExp(`^MMT/${expectedFy}/\\d{6}$`);
+    if (!fyRegex.test(trimmed)) {
+      setVchError(`Invalid format! Use format like MMT/${expectedFy}/000001`);
+      return;
+    }
+    const timer = setTimeout(async () => {
+      try {
+        const res = await apiClient.get(`/billing/check-voucher?voucher_number=${encodeURIComponent(trimmed)}`);
+        if (res.data?.exists) {
+          setVchError('This voucher number already exists. Please enter a different one.');
+        } else {
+          setVchError('');
+        }
+      } catch {
+        setVchError('');
+      }
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [vchNo]);
+
   const handleAddToBilling = async () => {
-    if (!vesselName) {
-      toast.error('Please select a vessel to add to billing');
+    if (!vchNo.trim()) {
+      toast.error('Please enter a Voucher No.');
       return;
     }
-    const vessel = billingVessels.find((v) => v.vessel_name === vesselName);
-    if (!vessel) {
-      toast.error('Selected vessel not found');
+    if (vchError) {
+      toast.error(vchError);
       return;
     }
-    const alreadyAdded = billingLines.some((l) => l.vessel_id === vessel.vessel_id);
-    if (alreadyAdded) {
-      toast.error('This vessel is already added to billing');
+    const namesToAdd = selectedVessels.length > 0 ? selectedVessels : (vesselName ? [vesselName] : []);
+    if (namesToAdd.length === 0) {
+      toast.error('Please select at least one vessel to add to billing');
+      return;
+    }
+
+    const vesselsToAdd = namesToAdd
+      .map((name) => billingVessels.find((v) => v.vessel_name === name))
+      .filter((v): v is NonNullable<typeof v> => Boolean(v) && !billingLines.some((l) => l.vessel_id === v!.vessel_id));
+
+    if (vesselsToAdd.length === 0) {
+      toast.error('Selected vessel(s) not found or already added to billing');
       return;
     }
 
@@ -724,38 +767,40 @@ const GenerateBillPage: React.FC = () => {
     try {
       const payload = {
         party_id: party.id,
-        vessel_id: vessel.vessel_id,
+        vessel_ids: vesselsToAdd.map((v) => v.vessel_id),
+        voucher_number: vchNo.trim(),
         period_start: periodFrom,
-        period_end: periodTo
+        period_end: periodTo,
+        preview: true
       };
       
       const res = await billingService.generateBill(payload);
 
       if (res.success && res.details) {
-        const vesselDetails = res.details.filter((d: any) => d.vessel_id === vessel.vessel_id);
-        const mappedActs = vesselDetails.map((d: any) => ({
-          activity: d.activity ?? d.activity_name,
-          qty: d.qty,
-          rate: d.rate,
-          amount: d.amount,
-          gstRate: d.gst_rate,
-          gstAmount: d.gst_amount
-        }));
-
-        setBillingLines((prev) => [
-          ...prev,
-          {
+        const newLines = vesselsToAdd.map((vessel) => {
+          const vesselDetails = res.details.filter((d: any) => d.vessel_id === vessel.vessel_id);
+          const mappedActs = vesselDetails.map((d: any) => ({
+            activity: d.activity ?? d.activity_name,
+            qty: d.qty,
+            rate: d.rate,
+            amount: d.amount,
+            gstRate: d.gst_rate,
+            gstAmount: d.gst_amount
+          }));
+          return {
             vessel_id: vessel.vessel_id,
             vessel_name: vessel.vessel_name,
             party_name: partyName,
             quantity: vessel.quantity,
             status: 'COMPLETED',
             activities: mappedActs
-          }
-        ]);
-        
+          };
+        });
+
+        setBillingLines((prev) => [...prev, ...newLines]);
         setVesselName('');
-        toast.success(`${vessel.vessel_name} added successfully! Voucher No: ${vchNo}`);
+        setSelectedVessels([]);
+        toast.success(`${vesselsToAdd.length} vessel(s) added successfully! Voucher No: ${res.voucher_number || vchNo}`);
       }
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to generate billing activities');
@@ -789,6 +834,15 @@ const GenerateBillPage: React.FC = () => {
 
     setLoadingPdf(true);
     try {
+      // Save the combined bill to database on Generate Invoice
+      await billingService.generateBill({
+        party_id: party.id,
+        vessel_ids: vesselIds,
+        voucher_number: vchNo.trim(),
+        period_start: periodFrom,
+        period_end: periodTo,
+      });
+
       const params = new URLSearchParams();
       params.append('party_id', party.id.toString());
       vesselIds.forEach((id) => params.append('vessel_id', id.toString()));
@@ -826,7 +880,8 @@ const GenerateBillPage: React.FC = () => {
           window.URL.revokeObjectURL(downloadUrl);
         }
 
-        toast.success(res.data.message || 'Report generated successfully');
+        setIsInvoiceGenerated(true);
+        toast.success(res.data.message || 'Invoice saved & report generated successfully');
       } else {
         toast.error(res.data.message || 'Failed to generate report');
       }
@@ -977,13 +1032,31 @@ const GenerateBillPage: React.FC = () => {
               <div className="form-grid" style={{ marginBottom: '14px' }}>
                 {/* Vch No */}
                 <div className="form-group">
-                  <label className="form-label">Voucher No.</label>
-                  <input
+                  <label className="form-label">Voucher No. *</label>
+                  {/* <input
                     className="form-input"
                     value={vchNo}
                     readOnly
                     style={{ color: 'var(--accent)', fontFamily: 'var(--font-mono)', cursor: 'default', opacity: 0.8 }}
+                  /> */}
+                  <input
+                    className="form-input"
+                    value={vchNo}
+                    onChange={(e) => setVchNo(e.target.value)}
+                    placeholder={`MMT/${expectedFy}/000001`}
+                    disabled={billingLines.length > 0 || isInvoiceGenerated}
+                    style={{
+                      color: 'var(--accent)',
+                      fontFamily: 'var(--font-mono)',
+                      borderColor: vchError ? 'var(--red, #ef4444)' : undefined,
+                      opacity: billingLines.length > 0 || isInvoiceGenerated ? 0.6 : 1,
+                    }}
                   />
+                  {vchError && (
+                    <span style={{ color: 'var(--red, #ef4444)', fontSize: '11px', marginTop: '4px', display: 'block' }}>
+                      {vchError}
+                    </span>
+                  )}
                 </div>
 
                 {/* Date */}
@@ -1031,14 +1104,20 @@ const GenerateBillPage: React.FC = () => {
                   padding: '14px',
                   background: 'var(--bg3)',
                   border: '1px solid var(--border)',
+                  opacity: billingLines.length > 0 || isInvoiceGenerated ? 0.5 : 1,
+                  pointerEvents: billingLines.length > 0 || isInvoiceGenerated ? 'none' : 'auto',
                 }}
               >
                 <div style={{ flex: 1 }}>
                   <SearchableSelect
                     label="List of Vessels (Completed Jobs)"
-                    placeholder="Select a completed vessel..."
-                    value={vesselName}
-                    onChange={(v) => setVesselName(v)}
+                    placeholder="Select completed vessels..."
+                    value=""
+                    onChange={() => {}}
+                    multiple
+                    disabled={billingLines.length > 0 || isInvoiceGenerated}
+                    selectedValues={selectedVessels}
+                    onMultiChange={setSelectedVessels}
                     options={billingVessels
                       .filter((v) => !billingLines.some((l) => l.vessel_id === v.vessel_id))
                       .map((v) => ({
@@ -1047,13 +1126,51 @@ const GenerateBillPage: React.FC = () => {
                       }))}
                   />
                 </div>
-                <Button variant="primary" onClick={handleAddToBilling} disabled={loadingGenerate}>
+                <Button variant="primary" onClick={handleAddToBilling} disabled={loadingGenerate || billingLines.length > 0 || isInvoiceGenerated}>
                   <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>
                     add
                   </span>
                   {loadingGenerate ? 'ADDING...' : 'ADD TO BILLING'}
                 </Button>
               </div>
+              {selectedVessels.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '10px' }}>
+                  {selectedVessels.map((vName) => (
+                    <span
+                      key={vName}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        padding: '4px 10px',
+                        fontSize: '12px',
+                        fontWeight: 600,
+                        background: 'var(--bg2)',
+                        border: '1px solid var(--border)',
+                        borderRadius: '4px',
+                        color: 'var(--text)',
+                      }}
+                    >
+                      {vName}
+                      <button
+                        type="button"
+                        onClick={() => setSelectedVessels((prev) => prev.filter((x) => x !== vName))}
+                        style={{
+                          background: 'none',
+                          border: 'none',
+                          cursor: 'pointer',
+                          color: 'var(--red, #ef4444)',
+                          fontWeight: 700,
+                          padding: 0,
+                          lineHeight: 1,
+                        }}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 
@@ -1218,7 +1335,16 @@ const GenerateBillPage: React.FC = () => {
                   gap: '10px',
                 }}
               >
-                <Button variant="ghost" onClick={() => setBillingLines([])}>
+                <Button variant="ghost" onClick={() => {
+                  setBillingLines([]);
+                  setSelectedVessels([]);
+                  setVchNo('');
+                  setVchError('');
+                  setPartyName('');
+                  setPeriodFrom('');
+                  setPeriodTo('');
+                  setIsInvoiceGenerated(false);
+                }}>
                   CLEAR ALL
                 </Button>
                 <Button variant="light" onClick={handleDownloadCombinedPdf} disabled={loadingGenerate || loadingPdf}>
@@ -1227,11 +1353,11 @@ const GenerateBillPage: React.FC = () => {
                   </span>
                   DOWNLOAD PDF
                 </Button>
-                <Button variant="light" onClick={handleGenerateInvoice} disabled={loadingGenerate || loadingPdf}>
+                <Button variant="light" onClick={handleGenerateInvoice} disabled={loadingGenerate || loadingPdf || isInvoiceGenerated}>
                   <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>
                     print
                   </span>
-                  {loadingPdf ? 'GENERATING...' : 'GENERATE INVOICE'}
+                  {isInvoiceGenerated ? 'INVOICE GENERATED' : loadingPdf ? 'GENERATING...' : 'GENERATE INVOICE'}
                 </Button>
               </div>
             )}
